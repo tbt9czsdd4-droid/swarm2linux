@@ -12,6 +12,8 @@ export global Headset {
     in-out property <bool> connected;
     in-out property <string> device;
     in-out property <bool> headset-link;
+    // a transmitter is there but does not answer (connected is false then)
+    in-out property <bool> unresponsive;
 
     // status
     in-out property <string> name;

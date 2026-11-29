@@ -121,10 +121,10 @@ export component Header {
 
     // what the status pill says, and its colour
     private property <string> status: !Headset.daemon-running ? "stealthd stopped"
-        : !Headset.connected ? "No transmitter"
+        : !Headset.connected ? (Headset.unresponsive ? "Not answering" : "No transmitter")
         : !Headset.headset-link ? "Headset off"
         : "Connected";
-    private property <color> status-color: Headset.available ? Theme.good : (Headset.daemon-running && Headset.connected ? Theme.warn : Theme.bad);
+    private property <color> status-color: Headset.available ? Theme.good : (Headset.daemon-running && (Headset.connected || Headset.unresponsive) ? Theme.warn : Theme.bad);
 
     height: 104px;
 

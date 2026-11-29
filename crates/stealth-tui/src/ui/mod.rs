@@ -80,6 +80,7 @@ fn draw_header(f: &mut Frame, area: Rect, app: &mut App) {
     let (dot, text) = match app.daemon {
         Daemon::Waiting => (theme::DIM, "Connecting"),
         Daemon::Stopped => (theme::BAD, "stealthd stopped"),
+        Daemon::Running if !v.flag("connected") && v.flag("unresponsive") => (theme::WARN, "Not answering"),
         Daemon::Running if !v.flag("connected") => (theme::BAD, "No transmitter"),
         Daemon::Running if !v.flag("headset_link") => (theme::WARN, "Headset off"),
         Daemon::Running => (theme::GOOD, "Connected"),

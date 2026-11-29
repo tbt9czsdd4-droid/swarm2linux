@@ -84,7 +84,17 @@ fn device(app: &App) -> Vec<Card> {
     let mut status = vec![
         Row::Battery,
         Row::Gap,
-        Row::Info("Transmitter", if connected { v.text("device").to_string() } else { "not found".into() }, None),
+        Row::Info(
+            "Transmitter",
+            if connected {
+                v.text("device").to_string()
+            } else if v.flag("unresponsive") {
+                "not answering".into()
+            } else {
+                "not found".into()
+            },
+            None,
+        ),
         Row::Info("Headset", headset.into(), None),
         Row::Info("Name", v.text("name").to_string(), None),
         Row::Info("Firmware", v.text("firmware").to_string(), None),

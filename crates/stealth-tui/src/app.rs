@@ -221,6 +221,8 @@ impl App {
     pub fn problem(&self) -> Option<&'static str> {
         if self.daemon != Daemon::Running || self.available() {
             None
+        } else if !self.values.flag("connected") && self.values.flag("unresponsive") {
+            Some("The transmitter is plugged in, but the headset is not talking to it. If another transmitter is on (CrossPlay), turn it off or unplug it, then restart the headset.")
         } else if !self.values.flag("connected") {
             Some("No transmitter found. Plug in the USB transmitter or the headset's cable.")
         } else {

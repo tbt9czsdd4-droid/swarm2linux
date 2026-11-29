@@ -37,6 +37,10 @@ use zbus::{fdo, interface};
 const IDLE_POLL: Duration = Duration::from_millis(200);
 /// How often to look for a device while none is connected.
 const SCAN_INTERVAL: Duration = Duration::from_secs(2);
+/// While a transmitter is there but does not answer: the pause before the second try, doubled after each further
+/// try up to the last. A transmitter seen again under a new HID instance (plugged back in) is tried at once.
+const SILENT_RETRY_FIRST: Duration = Duration::from_secs(2);
+const SILENT_RETRY_MAX: Duration = Duration::from_secs(16);
 /// After the headset's link came back: how long to wait before subscribing again, and how often to try.
 const RESUBSCRIBE_DELAY: Duration = Duration::from_millis(1500);
 const RESUBSCRIBE_TRIES: u32 = 5;
@@ -226,32 +230,119 @@ fn main() -> Result<()> {
         .build()?;
     eprintln!("stealthd: serving {INTERFACE} at {PATH} as {BUS_NAME}");
 
-    let mut daemon = Daemon { conn, shared, queue, notified_low: None, card: None, sink: None, sink_problem: None };
+    let mut daemon = Daemon {
+        conn,
+        shared,
+        queue,
+        notified_low: None,
+        card: None,
+        sink: None,
+        sink_problem: None,
+        unresponsive: false,
+    };
+    let mut silent: Option<Silent> = None;
     loop {
-        match pick_device() {
-            Some((path, label)) => {
-                eprintln!("stealthd: using {} ({label})", path.display());
-                if let Err(e) = daemon.run(&path, &label) {
-                    eprintln!("stealthd: {} lost: {e:#}", path.display());
+        let Some(found) = pick_device() else {
+            if silent.take().is_some() {
+                daemon.unresponsive = false;
+                daemon.publish(None, &State::new(), None);
+            }
+            daemon.fail_pending("no headset connected");
+            sleep(SCAN_INTERVAL);
+            continue;
+        };
+        let path = found.path.display().to_string();
+        if silent.as_ref().is_none_or(|s| s.instance != found.instance) {
+            eprintln!("stealthd: using {path} ({})", found.label);
+        }
+        match tb_proto::open(Some(&found.path)) {
+            Ok(client) => {
+                if let Some(s) = silent.take() {
+                    eprintln!("stealthd: {path} answers after {} tries", s.tries);
+                }
+                if let Err(e) = daemon.run(client, &found.path, &found.label) {
+                    eprintln!("stealthd: {path} lost: {e:#}");
                 }
                 daemon.publish(None, &State::new(), None);
                 daemon.fail_pending("the headset disconnected");
             }
-            None => {
-                daemon.fail_pending("no headset connected");
+            Err(e @ tb_proto::Error::Timeout(_)) => {
+                let s = match silent.take() {
+                    Some(s) if s.instance == found.instance => Silent { tries: s.tries + 1, ..s },
+                    _ => {
+                        eprintln!(
+                            "stealthd: {path} is there but does not answer ({e}); trying again every few \
+                             seconds. The headset may be talking to another transmitter (CrossPlay): turning that \
+                             one off and restarting the headset helps."
+                        );
+                        Silent { instance: found.instance.clone(), tries: 1 }
+                    }
+                };
+                if !daemon.unresponsive {
+                    daemon.unresponsive = true;
+                    daemon.publish(None, &State::new(), None);
+                }
+                daemon.fail_pending("the transmitter does not answer");
+                let pause = s.pause();
+                silent = Some(s);
+                wait_for_retry(&mut daemon, &found.instance, pause);
+            }
+            Err(e) => {
+                eprintln!("stealthd: opening {path}: {e}");
+                silent = None;
+                daemon.unresponsive = false;
+                daemon.publish(None, &State::new(), None);
+                daemon.fail_pending("the headset disconnected");
                 sleep(SCAN_INTERVAL);
             }
         }
     }
 }
 
+/// A transmitter that is there but does not answer: which HID instance it is and how often it was tried.
+struct Silent {
+    instance: PathBuf,
+    tries: u32,
+}
+
+impl Silent {
+    /// How long to wait before the next try.
+    fn pause(&self) -> Duration {
+        let doublings = self.tries.saturating_sub(1).min(8);
+        (SILENT_RETRY_FIRST * 2u32.pow(doublings)).min(SILENT_RETRY_MAX)
+    }
+}
+
+/// Wait `pause` before trying a silent transmitter again, answering requests meanwhile. Ends early once the
+/// transmitter is gone or shows up as another HID instance, i.e. it was plugged back in.
+fn wait_for_retry(daemon: &mut Daemon, instance: &Path, pause: Duration) {
+    let end = Instant::now() + pause;
+    while Instant::now() < end {
+        sleep(Duration::from_millis(250).min(end.saturating_duration_since(Instant::now())));
+        daemon.fail_pending("the transmitter does not answer");
+        if pick_device().is_none_or(|d| d.instance != instance) {
+            return;
+        }
+    }
+}
+
+/// A device stealthd can use.
+struct Found {
+    path: PathBuf,
+    label: String,
+    /// The HID device in sysfs, e.g. `…/0003:10F5:2287.000A`: it changes when the device enumerates again.
+    instance: PathBuf,
+}
+
 /// The best device to use: a transmitter before the headset's own cable, then by path.
-fn pick_device() -> Option<(PathBuf, String)> {
+fn pick_device() -> Option<Found> {
     let mut found: Vec<_> = discover().ok()?.into_iter().filter(|d| d.vendor_collection).collect();
     found.sort_by_key(|d| (known_product(d.pid).is_none_or(|p| p.contains("headset")), d.path.clone()));
     let d = found.into_iter().next()?;
     let label = format!("10f5:{:04x} {}", d.pid, known_product(d.pid).unwrap_or(&d.name));
-    Some((d.path, label))
+    let node = d.path.file_name().map(|n| Path::new("/sys/class/hidraw").join(n).join("device"));
+    let instance = node.and_then(|n| fs::canonicalize(n).ok()).unwrap_or_else(|| d.path.clone());
+    Some(Found { path: d.path, label, instance })
 }
 
 struct Daemon {
@@ -265,12 +356,14 @@ struct Daemon {
     sink: Option<Sink>,
     /// The last error reading the sink, so it is logged once.
     sink_problem: Option<String>,
+    /// A transmitter is there but does not answer, so there is no session with it.
+    unresponsive: bool,
 }
 
 impl Daemon {
-    /// Serve one device until it goes away.
-    fn run(&mut self, path: &Path, label: &str) -> Result<()> {
-        let mut client = tb_proto::open(Some(path))?;
+    /// Serve one device, opened with `tb_proto::open`, until it goes away.
+    fn run(&mut self, mut client: Client<HidrawDevice>, path: &Path, label: &str) -> Result<()> {
+        self.unresponsive = false;
         let (mut state, problems) = client.subscribe_all()?;
         for p in problems {
             eprintln!("stealthd: {p}");
@@ -356,6 +449,7 @@ impl Daemon {
         if let Some(up) = link.or_else(|| state.int(keys::ACTIVE_TRANSMITTER).map(|t| t > 0)) {
             new.insert("headset_link", Typed::Bool(up));
         }
+        new.insert("unresponsive", Typed::Bool(device.is_none() && self.unresponsive));
         if device.is_some() {
             // the headset's own volume moves with PipeWire's: read that again
             let moved = self.shared.lock().unwrap().values.get("volume") != new.get("volume");
@@ -526,5 +620,18 @@ fn notify(conn: &Connection, summary: &str, body: &str) {
     );
     if let Err(e) = result {
         eprintln!("stealthd: notification failed: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn silent_retries_back_off_to_the_maximum() {
+        let pauses: Vec<u64> =
+            (1..=6).map(|tries| Silent { instance: PathBuf::new(), tries }.pause().as_secs()).collect();
+        assert_eq!(pauses, [2, 4, 8, 16, 16, 16]);
+        assert_eq!(Silent { instance: PathBuf::new(), tries: u32::MAX }.pause(), SILENT_RETRY_MAX);
     }
 }

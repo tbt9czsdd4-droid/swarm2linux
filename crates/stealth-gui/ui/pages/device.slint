@@ -51,7 +51,7 @@ component StatusCard inherits Card {
     VerticalLayout {
         InfoRow {
             label: "Transmitter";
-            value: Headset.connected ? Headset.device : "not found";
+            value: Headset.connected ? Headset.device : (Headset.unresponsive ? "not answering" : "not found");
         }
         InfoRow {
             label: "Headset";

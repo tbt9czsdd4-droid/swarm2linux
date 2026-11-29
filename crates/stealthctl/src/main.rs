@@ -528,6 +528,11 @@ fn set_volume(device: Option<&Path>, percent: i64) -> Result<()> {
 fn status(b: &mut Backend, device: Option<&Path>) -> Result<()> {
     let v = b.values()?;
     if v.get("connected") != Some(&Typed::Bool(true)) {
+        if v.get("unresponsive") == Some(&Typed::Bool(true)) {
+            println!("The transmitter is plugged in, but the headset is not talking to it.");
+            println!("If another transmitter is on (CrossPlay), turn it off or unplug it, then restart the headset.");
+            return Ok(());
+        }
         println!("No headset connected (stealthd is waiting for one).");
         return Ok(());
     }

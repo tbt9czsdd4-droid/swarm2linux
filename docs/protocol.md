@@ -102,6 +102,12 @@ response: 68 <op'> <session> <counter> <seq> 00 00 00 00 00 00 00 <body>
 - **Subscriptions live in the headset.** After the headset restarts (power off/on), no push arrives any more, not
   even the periodic `BT` one, until the host subscribes again. Subscribing again ~1.5 s after the `2cb1` link-up
   indication restores them **[seen]**.
+- **Only one transmitter gets the headset's control channel.** With the headset paired to this PC's `2287` and a
+  work laptop's transmitter (CrossPlay), it joined the laptop's first after a power-on. This PC's transmitter then
+  answers nothing at all, not even its own link indications, on GET_REPORT or the interrupt endpoint; neither
+  replugging it, Swarm II's `70 00 00 XX` packet, target `80`, nor switching the audio to it with the mode button
+  changed that. Pulling the laptop's transmitter and restarting the headset did: the next `SInf` was answered
+  **[seen]**. Before, it came back on its own in the evenings, presumably when the laptop went off.
 - A frame must fit one 62-byte report: a `set_kvp` JSON of up to 32 characters. How Swarm II writes longer values
   (custom EQ with a name) is not captured yet.
 - Swarm II also sends `9902` with payload `70 00 00 5c` right after its first `SInf` (no answer seen), and RACE cmd

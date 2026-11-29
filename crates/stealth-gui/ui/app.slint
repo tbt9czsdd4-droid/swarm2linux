@@ -26,7 +26,7 @@ export component Tray inherits SystemTrayIcon {
     icon: root.battery-icon;
     title: "swarm2linux";
     tooltip: "Stealth Pro II: " + (!Headset.daemon-running ? "stealthd is not running"
-        : !Headset.connected ? "no transmitter"
+        : !Headset.connected ? (Headset.unresponsive ? "transmitter not answering" : "no transmitter")
         : !Headset.headset-link ? "headset off"
         : Headset.battery < 0 ? "battery unknown"
         : "battery " + Headset.battery + "%" + (Headset.charging ? ", charging" : ""))
@@ -84,7 +84,9 @@ export component AppWindow inherits Window {
         { title: "Device", icon: @image-url("icons/device.svg") },
     ];
     private property <string> problem: !Headset.connected
-        ? "No transmitter found. Plug in the USB transmitter or the headset's cable."
+        ? (Headset.unresponsive
+            ? "The transmitter is plugged in, but the headset is not talking to it. If another transmitter is on (CrossPlay), turn it off or unplug it, then restart the headset."
+            : "No transmitter found. Plug in the USB transmitter or the headset's cable.")
         : "The headset is off or out of range. Settings show their last known values until it reconnects.";
 
     // choosing a preset, here or on the headset, ends an edit

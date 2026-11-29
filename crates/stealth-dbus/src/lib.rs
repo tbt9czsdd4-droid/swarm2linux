@@ -31,9 +31,10 @@ pub const PATH: &str = "/io/github/swarm2linux/Headset";
 pub const INTERFACE: &str = "io.github.swarm2linux.Headset1";
 
 /// Values that come from the daemon rather than the headset's records: whether a device is connected, its label,
-/// whether the headset's radio link is up, and the headset's volume in PipeWire in percent (`-1` when unknown;
-/// writable with `Set`, 0 to 100).
-pub const DAEMON_NAMES: [&str; 4] = ["connected", "device", "headset_link", "sink_volume"];
+/// whether the headset's radio link is up, the headset's volume in PipeWire in percent (`-1` when unknown;
+/// writable with `Set`, 0 to 100), and whether a transmitter is there but does not answer (then `connected` is
+/// false).
+pub const DAEMON_NAMES: [&str; 5] = ["connected", "device", "headset_link", "sink_volume", "unresponsive"];
 
 /// The D-Bus form of a value.
 pub fn to_value(v: &Typed) -> Value<'static> {

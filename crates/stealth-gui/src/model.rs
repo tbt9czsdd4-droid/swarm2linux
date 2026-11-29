@@ -27,6 +27,7 @@ fn target(name: &str) -> Option<Target> {
         "connected" => Bool(|h, v| h.set_connected(v)),
         "device" => Text(|h, v| h.set_device(v)),
         "headset_link" => Bool(|h, v| h.set_headset_link(v)),
+        "unresponsive" => Bool(|h, v| h.set_unresponsive(v)),
         "name" => Text(|h, v| h.set_name(v)),
         "firmware" => Text(|h, v| h.set_firmware(v)),
         "battery" => Int(|h, v| h.set_battery(v)),
